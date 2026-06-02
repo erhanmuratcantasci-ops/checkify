@@ -22,6 +22,8 @@ import abandonedCartsRouter from './routes/abandonedCarts';
 import integrationsRouter from './routes/integrations';
 import upsellsRouter from './routes/upsells';
 import billingRouter from './routes/billing';
+import shopifySessionRouter from './routes/shopifySession';
+import { shopifySessionToken } from './middleware/shopifySessionToken';
 import { loginRateLimiter, webhookRateLimiter, generalRateLimiter, otpRateLimiter, refreshRateLimiter } from './middleware/rateLimiter';
 import { realIp } from './middleware/cloudflare';
 import './workers/smsWorker';
@@ -87,6 +89,8 @@ app.use('/abandoned-carts', abandonedCartsRouter);
 app.use('/integrations', integrationsRouter);
 app.use('/upsells', upsellsRouter);
 app.use('/billing', billingRouter);
+// Embedded app — App Bridge session token doğrulamalı (raw webhook'lardan ayrı path).
+app.use('/shopify-session', shopifySessionToken, shopifySessionRouter);
 
 app.use('/status', statusRouter);
 
