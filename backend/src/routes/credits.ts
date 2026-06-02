@@ -3,8 +3,45 @@ import prisma from '../lib/prisma';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import PDFDocument from 'pdfkit';
 import { requireFeature } from '../middleware/planCheck';
+import { stripe, DASHBOARD_URL } from '../lib/stripe';
+import { getCreditPackage } from '../lib/creditPackages';
 
 const router = Router();
+
+// billing.ts webhook'undan çağrılır — Stripe one-time ödemesi tamamlanınca krediyi ekler.
+// WebhookEvent idempotency'si bu fonksiyonun aynı session için tekrar çağrılmasını önler.
+export async function addCreditsFromCheckout(params: {
+  userId: number;
+  creditType?: string;
+  creditAmount: number;
+  sessionId: string;
+  amountTotal?: number | null; // Stripe minor units (pence)
+}): Promise<void> {
+  const { userId, creditType, creditAmount, sessionId, amountTotal } = params;
+  if (!userId || !creditAmount || !['sms', 'whatsapp'].includes(creditType ?? '')) return;
+
+  const isWhatsapp = creditType === 'whatsapp';
+  const price = typeof amountTotal === 'number' ? amountTotal / 100 : 0;
+
+  await prisma.$transaction([
+    prisma.user.update({
+      where: { id: userId },
+      data: isWhatsapp
+        ? { whatsappCredits: { increment: creditAmount } }
+        : { smsCredits: { increment: creditAmount } },
+    }),
+    prisma.creditTransaction.create({
+      data: {
+        userId,
+        amount: creditAmount,
+        type: isWhatsapp ? 'WHATSAPP_PURCHASE' : 'PURCHASE',
+        description: `${creditAmount} ${isWhatsapp ? 'WhatsApp' : 'SMS'} ekstra kredi`,
+        price,
+        stripeSessionId: sessionId,
+      },
+    }),
+  ]);
+}
 
 // GET /credits
 router.get('/', authenticate, async (req: AuthRequest, res: Response): Promise<void> => {
@@ -54,22 +91,24 @@ router.post('/add', authenticate, async (req: AuthRequest, res: Response): Promi
   res.json({ smsCredits: user.smsCredits, whatsappCredits: user.whatsappCredits, message: `${amount} ${isWhatsapp ? 'WhatsApp' : 'SMS'} kredisi eklendi` });
 });
 
-// POST /credits/extra — kullanıcının kendi satın alması (plan zorunlu)
+// POST /credits/extra — sabit kredi paketi satın alma (Stripe one-time checkout).
+// Kredi BURADA EKLENMEZ; ödeme tamamlanınca webhook (checkout.session.completed) ekler.
 router.post('/extra', authenticate, async (req: AuthRequest, res: Response): Promise<void> => {
-  const { type, amount } = req.body as { type?: string; amount?: number };
+  const { type, credits } = req.body as { type?: string; credits?: number };
 
-  if (!type || !['sms', 'whatsapp'].includes(type)) {
-    res.status(400).json({ error: "type 'sms' veya 'whatsapp' olmalı" });
+  const pkg = getCreditPackage(type ?? '', Number(credits));
+  if (!pkg) {
+    res.status(400).json({ error: 'Geçersiz kredi paketi (type + credits)' });
     return;
   }
-  if (!amount || typeof amount !== 'number' || !Number.isInteger(amount) || amount < 100) {
-    res.status(400).json({ error: 'Minimum 100 adet satın alınabilir' });
+  if (!pkg.stripePriceId) {
+    res.status(500).json({ error: 'Bu paket için Stripe price yapılandırılmamış' });
     return;
   }
 
   const user = await prisma.user.findUnique({
     where: { id: req.userId },
-    select: { plan: true, smsCredits: true, whatsappCredits: true },
+    select: { plan: true, email: true, stripeCustomerId: true },
   });
   if (!user) { res.status(404).json({ error: 'Kullanıcı bulunamadı' }); return; }
   if (user.plan === 'FREE') {
@@ -77,35 +116,29 @@ router.post('/extra', authenticate, async (req: AuthRequest, res: Response): Pro
     return;
   }
 
-  const unitPrice = type === 'whatsapp' ? 0.60 : 0.60;
-  const totalPrice = Math.round(amount * unitPrice * 100) / 100;
-  const isWhatsapp = type === 'whatsapp';
-
-  // Ödeme simülasyonu (iyzico entegrasyonu gelince gerçek olacak)
-  const [updatedUser] = await prisma.$transaction([
-    prisma.user.update({
-      where: { id: req.userId },
-      data: isWhatsapp ? { whatsappCredits: { increment: amount } } : { smsCredits: { increment: amount } },
-      select: { id: true, smsCredits: true, whatsappCredits: true },
-    }),
-    prisma.creditTransaction.create({
-      data: {
-        userId: req.userId!,
-        amount,
-        type: isWhatsapp ? 'WHATSAPP_PURCHASE' : 'PURCHASE',
-        description: `${amount} ${isWhatsapp ? 'WhatsApp' : 'SMS'} ekstra kredi — ${totalPrice}₺`,
-        price: totalPrice,
+  try {
+    const session = await stripe.checkout.sessions.create({
+      mode: 'payment',
+      line_items: [{ price: pkg.stripePriceId, quantity: 1 }],
+      client_reference_id: String(req.userId),
+      ...(user.stripeCustomerId
+        ? { customer: user.stripeCustomerId }
+        : { customer_email: user.email }),
+      metadata: {
+        kind: 'credits',
+        userId: String(req.userId),
+        creditType: pkg.type,
+        creditAmount: String(pkg.credits),
       },
-    }),
-  ]);
+      success_url: `${DASHBOARD_URL}/credits?purchase=success`,
+      cancel_url: `${DASHBOARD_URL}/credits?purchase=cancel`,
+    });
 
-  res.json({
-    smsCredits: updatedUser.smsCredits,
-    whatsappCredits: updatedUser.whatsappCredits,
-    purchased: amount,
-    totalPrice,
-    message: `${amount} ${isWhatsapp ? 'WhatsApp' : 'SMS'} kredisi eklendi`,
-  });
+    res.json({ url: session.url });
+  } catch (err) {
+    console.error('[credits] checkout error:', err);
+    res.status(502).json({ error: 'Stripe checkout oluşturulamadı' });
+  }
 });
 
 // GET /credits/invoice/:transactionId — PDF fatura indir

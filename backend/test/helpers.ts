@@ -2,6 +2,7 @@ import express, { Express } from 'express';
 import jwt from 'jsonwebtoken';
 import billingRouter from '../src/routes/billing';
 import plansRouter from '../src/routes/plans';
+import creditsRouter from '../src/routes/credits';
 import prisma from '../src/lib/prisma';
 
 // Test için minimal Express app — index.ts'i import ETMEZ (BullMQ/Redis worker'ları
@@ -12,6 +13,7 @@ export function buildApp(): Express {
   app.use(express.json());
   app.use('/billing', billingRouter);
   app.use('/plans', plansRouter);
+  app.use('/credits', creditsRouter);
   return app;
 }
 

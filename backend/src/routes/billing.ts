@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
-import Stripe from 'stripe';
 import { Prisma } from '../../generated/prisma';
 import prisma from '../lib/prisma';
+import { stripe, DASHBOARD_URL } from '../lib/stripe';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import {
   PlanType,
@@ -9,11 +9,10 @@ import {
   getStripePriceId,
   getPlanByStripePriceId,
 } from '../lib/plans';
+import { addCreditsFromCheckout } from './credits';
 import { logSecurityEvent } from '../lib/securityLog';
 
 const router = Router();
-
-const stripe = new Stripe(process.env['STRIPE_SECRET_KEY'] || '');
 
 // Stripe tip namespace'i (Stripe.Checkout.Session vb.) CJS default import'tan
 // erişilemiyor; tipleri SDK metod dönüşlerinden türetiyoruz (type-safe).
@@ -21,8 +20,6 @@ type StripeEvent = ReturnType<typeof stripe.webhooks.constructEvent>;
 type CheckoutSession = Awaited<ReturnType<typeof stripe.checkout.sessions.retrieve>>;
 type StripeSubscription = Awaited<ReturnType<typeof stripe.subscriptions.retrieve>>;
 type StripeInvoice = Awaited<ReturnType<typeof stripe.invoices.retrieve>>;
-
-const DASHBOARD_URL = process.env['DASHBOARD_URL'] || 'https://chekkify.com';
 
 // Subscription bitiş tarihi — Stripe akışında authoritative kaynak webhook'tur;
 // burada cycle'a göre yaklaşık hesaplıyoruz (UI'da plan rozeti için yeterli).
@@ -135,6 +132,19 @@ router.post('/portal', authenticate, async (req: AuthRequest, res: Response): Pr
 // --- Webhook event işleyicileri ---
 
 async function handleCheckoutCompleted(session: CheckoutSession): Promise<void> {
+  // One-time kredi ödemesi mi, abonelik mi? metadata.kind ile ayır.
+  if (session.metadata?.['kind'] === 'credits') {
+    await addCreditsFromCheckout({
+      userId: Number(session.metadata['userId']),
+      creditType: session.metadata['creditType'],
+      creditAmount: Number(session.metadata['creditAmount']),
+      sessionId: session.id,
+      amountTotal: session.amount_total, // minor units (pence); fatura/audit için
+    });
+    return;
+  }
+
+  // Abonelik akışı (kind yok veya 'subscription').
   const userId = Number(session.client_reference_id || session.metadata?.['userId']);
   const plan = session.metadata?.['plan'] as PlanType | undefined;
   const billingCycle = (session.metadata?.['billingCycle'] as BillingCycle | undefined) ?? 'monthly';
