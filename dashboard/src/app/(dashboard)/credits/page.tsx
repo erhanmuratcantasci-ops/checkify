@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
@@ -18,8 +18,6 @@ import { useToast } from "@/components/Toast";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { EmptyState } from "@/components/ui/empty-state";
 import { cn } from "@/lib/utils";
 
@@ -42,21 +40,13 @@ interface Transaction {
   createdAt: string;
 }
 
-const SMS_PRESETS = [100, 250, 500, 1000];
-const WA_PRESETS = [100, 250, 500, 1000];
-const SMS_UNIT = 0.6;
-const WA_UNIT = 0.6;
-
-function formatCurrency(value: number) {
-  return new Intl.NumberFormat("tr-TR", {
-    style: "currency",
-    currency: "TRY",
-    minimumFractionDigits: 2,
-  }).format(value);
-}
+// Sabit kredi paketleri — Stripe'da önceden tanımlı Price'lara karşılık gelir.
+// Custom/serbest miktar yok (Stripe Price ID'ye eşlenemez). Fiyat Stripe Checkout'ta.
+const SMS_PACKAGES = [500, 1000, 2500, 5000];
+const WA_PACKAGES = [500, 1000, 2500, 5000];
 
 function formatDate(iso: string) {
-  return new Date(iso).toLocaleString("tr-TR", {
+  return new Date(iso).toLocaleString("en-GB", {
     day: "numeric",
     month: "short",
     year: "numeric",
@@ -75,12 +65,8 @@ export default function CreditsPage() {
   const [loading, setLoading] = useState(true);
   const [userPlan, setUserPlan] = useState<string>("FREE");
   const [activeTab, setActiveTab] = useState<"sms" | "whatsapp">("sms");
-  const [smsAmount, setSmsAmount] = useState<number>(100);
-  const [smsCustom, setSmsCustom] = useState("");
-  const [smsCustomMode, setSmsCustomMode] = useState(false);
-  const [waAmount, setWaAmount] = useState<number>(100);
-  const [waCustom, setWaCustom] = useState("");
-  const [waCustomMode, setWaCustomMode] = useState(false);
+  const [smsAmount, setSmsAmount] = useState<number>(500);
+  const [waAmount, setWaAmount] = useState<number>(500);
   const [purchasing, setPurchasing] = useState(false);
 
   useEffect(() => {
@@ -103,16 +89,6 @@ export default function CreditsPage() {
       .finally(() => setLoading(false));
   }, [router]);
 
-  const refreshCredits = useCallback(async () => {
-    const res = await fetch(`${API}/credits`, { headers: authHeaders() });
-    if (res.ok) {
-      const data = await res.json();
-      setCredits(data.smsCredits ?? 0);
-      setWhatsappCredits(data.whatsappCredits ?? 0);
-      setTransactions(data.transactions || []);
-    }
-  }, []);
-
   async function downloadInvoice(transactionId: number) {
     try {
       const res = await fetch(`${API}/credits/invoice/${transactionId}`, {
@@ -134,48 +110,30 @@ export default function CreditsPage() {
     }
   }
 
+  // Paket seçip Stripe Checkout'a yönlendir. Kredi, ödeme sonrası webhook ile eklenir.
   async function purchaseExtra(type: "sms" | "whatsapp") {
     if (userPlan === "FREE") {
       router.push("/pricing");
       return;
     }
-    const raw =
-      type === "sms"
-        ? smsCustomMode
-          ? parseInt(smsCustom)
-          : smsAmount
-        : waCustomMode
-          ? parseInt(waCustom)
-          : waAmount;
-    const amount = raw;
-    if (!amount || isNaN(amount) || amount < 100) {
-      showToast(t("credits_min_purchase_error"), "error");
-      return;
-    }
+    const credits = type === "sms" ? smsAmount : waAmount;
     setPurchasing(true);
     try {
       const res = await fetch(`${API}/credits/extra`, {
         method: "POST",
         headers: authHeaders(),
-        body: JSON.stringify({ type, amount }),
+        body: JSON.stringify({ type, credits }),
       });
       const data = await res.json();
-      if (!res.ok) {
-        if (data.upgrade) {
-          router.push("/pricing");
-          return;
-        }
-        showToast(data.error || t("credits_purchase_error_toast"), "error");
+      if (res.ok && data.url) {
+        window.location.href = data.url;
         return;
       }
-      showToast(
-        t("credits_purchase_success_toast")
-          .replace("{amount}", String(amount))
-          .replace("{type}", type === "whatsapp" ? "WhatsApp" : "SMS")
-          .replace("{price}", formatCurrency(data.totalPrice)),
-        "success"
-      );
-      await refreshCredits();
+      if (data.upgrade) {
+        router.push("/pricing");
+        return;
+      }
+      showToast(data.error || t("credits_purchase_error_toast"), "error");
     } catch {
       showToast(t("credits_purchase_error_toast"), "error");
     } finally {
@@ -185,19 +143,9 @@ export default function CreditsPage() {
 
   const isWA = activeTab === "whatsapp";
   const balanceValue = isWA
-    ? whatsappCredits.toLocaleString("tr-TR")
-    : (credits ?? 0).toLocaleString("tr-TR");
-  const purchaseAmount = isWA
-    ? waCustomMode
-      ? parseInt(waCustom) || 0
-      : waAmount
-    : smsCustomMode
-      ? parseInt(smsCustom) || 0
-      : smsAmount;
-  const purchaseTotal = purchaseAmount * (isWA ? WA_UNIT : SMS_UNIT);
-  const presets = isWA ? WA_PRESETS : SMS_PRESETS;
-  const customMode = isWA ? waCustomMode : smsCustomMode;
-  const customValue = isWA ? waCustom : smsCustom;
+    ? whatsappCredits.toLocaleString("en-GB")
+    : (credits ?? 0).toLocaleString("en-GB");
+  const presets = isWA ? WA_PACKAGES : SMS_PACKAGES;
   const selectedAmount = isWA ? waAmount : smsAmount;
 
   return (
@@ -319,29 +267,16 @@ export default function CreditsPage() {
               )}
               {isWA ? t("credits_extra_wa_title") : t("credits_extra_sms_title")}
             </CardTitle>
-            <span className="text-[12px] text-[var(--color-fg-muted)]">
-              {formatCurrency(isWA ? WA_UNIT : SMS_UNIT)} / {isWA ? t("credits_unit_wp") : t("credits_unit_sms")}
-            </span>
           </CardHeader>
 
           <div className="mb-3 flex flex-wrap gap-2">
             {presets.map((n) => {
-              const active = !customMode && selectedAmount === n;
+              const active = selectedAmount === n;
               return (
                 <button
                   key={n}
                   type="button"
-                  onClick={() => {
-                    if (isWA) {
-                      setWaAmount(n);
-                      setWaCustomMode(false);
-                      setWaCustom("");
-                    } else {
-                      setSmsAmount(n);
-                      setSmsCustomMode(false);
-                      setSmsCustom("");
-                    }
-                  }}
+                  onClick={() => (isWA ? setWaAmount(n) : setSmsAmount(n))}
                   className={cn(
                     "h-10 rounded-[var(--radius-md)] border px-4 text-[13px] font-medium transition-colors tabular-nums",
                     active
@@ -349,75 +284,17 @@ export default function CreditsPage() {
                       : "border-[var(--color-border)] text-[var(--color-fg-muted)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-fg)]"
                   )}
                 >
-                  {n} {isWA ? t("credits_unit_wp") : t("credits_unit_sms")}
+                  {n.toLocaleString("en-GB")} {isWA ? t("credits_unit_wp") : t("credits_unit_sms")}
                 </button>
               );
             })}
-            <button
-              type="button"
-              onClick={() => {
-                if (isWA) {
-                  setWaCustomMode(true);
-                  setWaCustom("");
-                } else {
-                  setSmsCustomMode(true);
-                  setSmsCustom("");
-                }
-              }}
-              className={cn(
-                "h-10 rounded-[var(--radius-md)] border px-4 text-[13px] font-medium transition-colors",
-                customMode
-                  ? "border-[var(--color-accent)]/30 bg-[var(--color-accent-faded)] text-[var(--color-accent)]"
-                  : "border-[var(--color-border)] text-[var(--color-fg-muted)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-fg)]"
-              )}
-            >
-              {t("credits_custom_amount_btn")}
-            </button>
           </div>
 
-          {customMode && (
-            <div className="mb-3">
-              <Label htmlFor="custom-amount" className="text-[12px]">
-                {t("credits_custom_amount_label")}
-              </Label>
-              <Input
-                id="custom-amount"
-                type="number"
-                min={100}
-                placeholder={t("credits_custom_placeholder")}
-                value={customValue}
-                onChange={(e) =>
-                  isWA ? setWaCustom(e.target.value) : setSmsCustom(e.target.value)
-                }
-              />
-            </div>
-          )}
-
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--color-border)] pt-4">
-            <div className="text-[13px] text-[var(--color-fg-muted)]">
-              <span>{t("credits_total_label")} </span>
-              <span
-                className="font-medium tabular-nums"
-                style={{
-                  fontSize: 22,
-                  color: "var(--color-fg)",
-                  letterSpacing: "var(--tracking-heading)",
-                }}
-              >
-                {formatCurrency(purchaseTotal)}
-              </span>
-              <span className="ml-2 text-[12px] text-[var(--color-fg-faint)] tabular-nums">
-                ({purchaseAmount} × {formatCurrency(isWA ? WA_UNIT : SMS_UNIT)})
-              </span>
+            <div className="text-[13px] text-[var(--color-fg-muted)] tabular-nums">
+              {selectedAmount.toLocaleString("en-GB")} {isWA ? t("credits_unit_wp") : t("credits_unit_sms")}
             </div>
-            <Button
-              size="md"
-              loading={purchasing}
-              disabled={
-                purchasing || (customMode && (!parseInt(customValue) || parseInt(customValue) < 100))
-              }
-              onClick={() => purchaseExtra(activeTab)}
-            >
+            <Button size="md" loading={purchasing} disabled={purchasing} onClick={() => purchaseExtra(activeTab)}>
               <CreditCard size={14} aria-hidden />
               {t("credits_buy_action")}
             </Button>
@@ -480,7 +357,7 @@ export default function CreditsPage() {
                   <div className="flex shrink-0 items-center gap-2">
                     <Badge tone={tone}>
                       {isPositive ? "+" : ""}
-                      {tx.amount.toLocaleString("tr-TR")}
+                      {tx.amount.toLocaleString("en-GB")}
                     </Badge>
                     {(isPurchase || isWAPurchase) &&
                       (["STARTER", "PRO", "BUSINESS"].includes(userPlan) ? (

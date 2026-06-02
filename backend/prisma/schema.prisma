@@ -42,13 +42,14 @@ model User {
 }
 
 model CreditTransaction {
-  id          Int        @id @default(autoincrement())
-  userId      Int
-  amount      Int
-  type        CreditType
-  description String
-  price       Float      @default(0)
-  createdAt   DateTime   @default(now())
+  id              Int        @id @default(autoincrement())
+  userId          Int
+  amount          Int
+  type            CreditType
+  description     String
+  price           Float      @default(0)
+  stripeSessionId String?    // Stripe Checkout session id (one-time kredi ödemesi izlenebilirliği)
+  createdAt       DateTime   @default(now())
 
   user User @relation(fields: [userId], references: [id])
 }
