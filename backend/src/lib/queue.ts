@@ -68,3 +68,27 @@ export async function enqueueSheetsExport(orderId: number): Promise<void> {
     { jobId: `sheets:${orderId}` },
   );
 }
+
+// Faz C — Shopify App Events (usage billing) queue.
+export const appEventsQueue = new Queue('app-events-queue', {
+  connection: redisConnection,
+  defaultJobOptions: {
+    attempts: 5,
+    backoff: { type: 'exponential', delay: 30000 },
+    removeOnComplete: 200,
+    removeOnFail: 1000,
+  },
+});
+
+export interface AppEventJobData {
+  shopId: number; // DB Shop.id (AppUsageEvent.shopId için)
+  shopGid: string; // gid://shopify/Shop/...
+  eventHandle: string; // "sms_sent" | "whatsapp_sent"
+  idempotencyKey: string; // ≤64 char, kalıcı idempotent
+  value: number;
+}
+
+export async function enqueueUsageEvent(data: AppEventJobData): Promise<void> {
+  // jobId = idempotencyKey → aktif kuyrukta çift enqueue önlenir (1. idempotency katmanı).
+  await appEventsQueue.add('usage', data, { jobId: `usage:${data.idempotencyKey}` });
+}

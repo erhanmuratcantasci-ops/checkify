@@ -30,6 +30,7 @@ import './workers/smsWorker';
 import { startFraudWorker } from './workers/fraudWorker';
 import './workers/cartRecoveryWorker';
 import { startSheetsExportWorker } from './workers/sheetsExportWorker';
+import { startAppEventsWorker } from './workers/appEventsWorker';
 import { startAdminPasswordRotation } from './jobs/adminPasswordRotation';
 import { startCartRecoveryScheduler } from './lib/cartRecoveryScheduler';
 
@@ -122,6 +123,8 @@ app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
 startFraudWorker();
 // Sprint 9 INTEGRATE — Google Sheets export worker
 startSheetsExportWorker();
+// Faz C — Shopify App Events (usage billing) worker
+startAppEventsWorker();
 
 app.listen(PORT, () => {
   console.log(`Server running on http://localhost:${PORT}`);

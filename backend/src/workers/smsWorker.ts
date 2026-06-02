@@ -1,6 +1,7 @@
 import { Worker, Job, DelayedError } from 'bullmq';
 import prisma from '../lib/prisma';
 import { redisConnection, SMSJobData } from '../lib/queue';
+import { maybeEnqueueUsageEvent } from '../lib/usageBilling';
 import { validateSMSMessage, validatePhone } from '../middleware/smsValidator';
 import { checkSmsRateLimit } from '../middleware/rateLimiter';
 import { sendLowCreditEmail } from '../lib/mailer';
@@ -122,7 +123,7 @@ async function processJob(job: Job<SMSJobData>): Promise<void> {
         // SMS'e fallback yap
         await sendSMS(phone, message);
         if (order) {
-          await prisma.$transaction([
+          const [, smsLog] = await prisma.$transaction([
             prisma.user.update({
               where: { id: order.shop.userId },
               data: { smsCredits: { decrement: 1 } },
@@ -133,11 +134,12 @@ async function processJob(job: Job<SMSJobData>): Promise<void> {
               data: { userId: order.shop.userId, amount: -1, type: 'USAGE', description: `Sipariş #${orderId} için SMS (WP fallback)` },
             }),
           ]);
+          await maybeEnqueueUsageEvent(order.shopId, smsLog.id, 'sms_sent');
         }
       } else {
         try {
           await sendWhatsAppMessage(phone, message);
-          await prisma.$transaction([
+          const [, smsLog] = await prisma.$transaction([
             prisma.user.update({
               where: { id: order.shop.userId },
               data: { whatsappCredits: { decrement: 1 } },
@@ -148,6 +150,7 @@ async function processJob(job: Job<SMSJobData>): Promise<void> {
               data: { userId: order.shop.userId, amount: -1, type: 'USAGE', description: `Sipariş #${orderId} için WhatsApp gönderildi` },
             }),
           ]);
+          await maybeEnqueueUsageEvent(order.shopId, smsLog.id, 'whatsapp_sent');
         } catch (err) {
           console.error(`[WhatsApp] Gönderilemedi — Order #${orderId}:`, err);
           await prisma.sMSLog.create({ data: { phone, message, status: 'FAILED', errorMessage: String(err), orderId } });
@@ -162,7 +165,7 @@ async function processJob(job: Job<SMSJobData>): Promise<void> {
     await sendSMS(phone, message);
 
     if (order) {
-      const [updatedUser] = await prisma.$transaction([
+      const [updatedUser, smsLog] = await prisma.$transaction([
         prisma.user.update({
           where: { id: order.shop.userId },
           data: { smsCredits: { decrement: 1 } },
@@ -178,6 +181,8 @@ async function processJob(job: Job<SMSJobData>): Promise<void> {
         sendLowCreditEmail(updatedUser.email, updatedUser.name ?? updatedUser.email, updatedUser.smsCredits)
           .catch(err => console.error('[smsWorker] Low credit email gönderilemedi:', err));
       }
+
+      await maybeEnqueueUsageEvent(order.shopId, smsLog.id, 'sms_sent');
     } else {
       await prisma.sMSLog.create({ data: { phone, message, status: 'SENT', orderId } });
     }
