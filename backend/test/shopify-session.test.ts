@@ -112,3 +112,33 @@ describe('GET /shopify-session/embedded/summary', () => {
     expect(res.status).toBe(404);
   });
 });
+
+describe('GET /shopify-session/billing/status', () => {
+  it('geçerli token → 200 + { plan, status, planHandle } şekli', async () => {
+    await seedShopWithOrders(); // user default STRIPE (plan PRO) → getEffectivePlan ağ çağırmaz
+    const res = await request(app)
+      .get('/shopify-session/billing/status')
+      .set('Authorization', `Bearer ${sessionToken()}`);
+    expect(res.status).toBe(200);
+    expect(res.body.plan).toBe('PRO');
+    expect(res.body).toHaveProperty('status');
+    expect(res.body).toHaveProperty('planHandle');
+  });
+});
+
+describe('POST /shopify-session/billing/select', () => {
+  it('geçerli token → doğru Shopify hosted pricing_plans URL\'i', async () => {
+    await seedShopWithOrders();
+    const res = await request(app)
+      .post('/shopify-session/billing/select')
+      .set('Authorization', `Bearer ${sessionToken()}`);
+    expect(res.status).toBe(200);
+    // storeHandle = sess-store (.myshopify.com soyuldu), APP_HANDLE = chekkify-test
+    expect(res.body.url).toBe('https://admin.shopify.com/store/sess-store/charges/chekkify-test/pricing_plans');
+  });
+
+  it('auth yok → 401', async () => {
+    const res = await request(app).post('/shopify-session/billing/select');
+    expect(res.status).toBe(401);
+  });
+});

@@ -12,7 +12,6 @@ import {
   ResourceList,
   ResourceItem,
   Badge,
-  CalloutCard,
   Banner,
   EmptyState,
   Spinner,
@@ -46,6 +45,12 @@ interface Summary {
   ordersLast24h: number;
 }
 
+interface BillingStatus {
+  plan: string;
+  status: string | null;
+  planHandle: string | null;
+}
+
 /**
  * Embedded mini-app surface (Q1d).
  *
@@ -55,21 +60,27 @@ interface Summary {
 export default function EmbeddedDashboardPage() {
   const shopify = useAppBridge();
   const [data, setData] = useState<Summary | null>(null);
+  const [billing, setBilling] = useState<BillingStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
+  const [selecting, setSelecting] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
         const token = await shopify.idToken();
-        const res = await fetch(`${API}/shopify-session/embedded/summary`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const json = (await res.json()) as Summary;
+        const headers = { Authorization: `Bearer ${token}` };
+        const [summaryRes, billingRes] = await Promise.all([
+          fetch(`${API}/shopify-session/embedded/summary`, { headers }),
+          fetch(`${API}/shopify-session/billing/status`, { headers }),
+        ]);
+        if (!summaryRes.ok) throw new Error(`HTTP ${summaryRes.status}`);
+        const summary = (await summaryRes.json()) as Summary;
+        const billingStatus = billingRes.ok ? ((await billingRes.json()) as BillingStatus) : null;
         if (!cancelled) {
-          setData(json);
+          setData(summary);
+          setBilling(billingStatus);
           setError(false);
         }
       } catch {
@@ -83,8 +94,30 @@ export default function EmbeddedDashboardPage() {
     };
   }, [shopify]);
 
+  // Shopify hosted plan seçim sayfasına yönlendir (embedded iframe'den admin'e çıkış: _top).
+  async function handleSelectPlan() {
+    setSelecting(true);
+    try {
+      const token = await shopify.idToken();
+      const res = await fetch(`${API}/shopify-session/billing/select`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const json = (await res.json()) as { url?: string };
+      if (res.ok && json.url) {
+        open(json.url, "_top");
+        return;
+      }
+    } catch {
+      /* yut — buton tekrar denenebilir */
+    } finally {
+      setSelecting(false);
+    }
+  }
+
   const metrics = data?.metrics ?? [];
   const orders = data?.orders ?? [];
+  const isActivePlan = billing?.status === "ACTIVE" && billing.plan !== "FREE";
 
   return (
     <Page
@@ -227,22 +260,29 @@ export default function EmbeddedDashboardPage() {
               </BlockStack>
             </Card>
 
-            {/* Plan upgrade callout (Q6a) — Faz E'de Shopify hosted pricing'e bağlanacak */}
-            <CalloutCard
-              title="Daha fazla mağaza, daha fazla SMS"
-              illustration="/file.svg"
-              primaryAction={{
-                content: "Planları gör",
-                url: `${DASHBOARD_URL}/pricing`,
-                target: "_blank",
-                external: true,
-              }}
-            >
-              <p>
-                Pro planda WhatsApp bildirimi, RTO analizi ve engelleme kuralları açılır.
-                Plan yönetimi tam dashboard üzerinden yapılır.
-              </p>
-            </CalloutCard>
+            {/* Plan (Q6a) — Shopify hosted plan seçim sayfası (App Pricing). Harici ödeme YOK. */}
+            <Card>
+              <BlockStack gap="300">
+                <InlineStack align="space-between" blockAlign="center">
+                  <BlockStack gap="050">
+                    <Text as="h2" variant="headingMd" fontWeight="medium">
+                      Plan
+                    </Text>
+                    <Text as="p" variant="bodySm" tone="subdued">
+                      {isActivePlan
+                        ? `Aktif plan: ${billing?.plan}`
+                        : "Aktif bir aboneliğiniz yok. Daha fazla SMS, WhatsApp ve özellik için plan seçin."}
+                    </Text>
+                  </BlockStack>
+                  {isActivePlan && <Badge tone="success">{billing?.plan ?? ""}</Badge>}
+                </InlineStack>
+                <InlineStack>
+                  <Button variant="primary" loading={selecting} onClick={handleSelectPlan}>
+                    {isActivePlan ? "Planı yönet" : "Plan seç"}
+                  </Button>
+                </InlineStack>
+              </BlockStack>
+            </Card>
           </>
         )}
       </BlockStack>

@@ -1,6 +1,7 @@
 import { Router, Response } from 'express';
 import prisma from '../lib/prisma';
 import { ShopifySessionRequest } from '../middleware/shopifySessionToken';
+import { getEffectivePlan } from '../lib/shopifyBilling';
 
 // /shopify-session/* — embedded app (App Bridge session token) için.
 // shopifySessionToken middleware index.ts'te app seviyesinde mount edilir ve
@@ -95,6 +96,44 @@ router.get('/embedded/summary', async (req: ShopifySessionRequest, res: Response
   });
 
   res.json({ metrics, orders, ordersLast24h });
+});
+
+// GET /shopify-session/billing/status — embedded'da mevcut planı göster.
+router.get('/billing/status', async (req: ShopifySessionRequest, res: Response): Promise<void> => {
+  const session = req.shopifySession;
+  if (!session) {
+    res.status(401).json({ error: 'Session yok' });
+    return;
+  }
+  const plan = await getEffectivePlan(session.userId);
+  const user = await prisma.user.findUnique({
+    where: { id: session.userId },
+    select: { shopifySubscriptionStatus: true, shopifyPlanHandle: true },
+  });
+  res.json({
+    plan,
+    status: user?.shopifySubscriptionStatus ?? null,
+    planHandle: user?.shopifyPlanHandle ?? null,
+  });
+});
+
+// POST /shopify-session/billing/select — Shopify hosted plan seçim sayfası URL'i.
+// Embedded içinden Stripe/harici ödemeye yönlendirilemez (kural); billing Shopify'da.
+router.post('/billing/select', async (req: ShopifySessionRequest, res: Response): Promise<void> => {
+  const session = req.shopifySession;
+  if (!session) {
+    res.status(401).json({ error: 'Session yok' });
+    return;
+  }
+  const appHandle = process.env['SHOPIFY_APP_HANDLE'] || '';
+  if (!appHandle) {
+    res.status(500).json({ error: 'SHOPIFY_APP_HANDLE yapılandırılmamış' });
+    return;
+  }
+  // xxx.myshopify.com → xxx
+  const storeHandle = session.shopDomain.replace(/\.myshopify\.com$/, '');
+  const url = `https://admin.shopify.com/store/${storeHandle}/charges/${appHandle}/pricing_plans`;
+  res.json({ url });
 });
 
 export default router;

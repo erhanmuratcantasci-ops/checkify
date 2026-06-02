@@ -20,6 +20,7 @@ export default defineConfig({
       SHOPIFY_API_KEY: 'test_shopify_api_key',
       SHOPIFY_API_SECRET: 'test_shopify_api_secret',
       SHOPIFY_WEBHOOK_SECRET: 'test_shopify_webhook_secret',
+      SHOPIFY_APP_HANDLE: 'chekkify-test',
       STRIPE_PRICE_STARTER_MONTHLY: 'price_test_starter_monthly',
       STRIPE_PRICE_STARTER_YEARLY: 'price_test_starter_yearly',
       STRIPE_PRICE_PRO_MONTHLY: 'price_test_pro_monthly',
