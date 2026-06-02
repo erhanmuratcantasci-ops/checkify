@@ -88,27 +88,34 @@ router.get('/callback', async (req: AuthRequest, res: Response): Promise<void> =
   }
 
   let shopName = shopDomain;
+  let shopifyShopGid: string | undefined;
   try {
     const shopRes = await fetch(`https://${shopDomain}/admin/api/${SHOPIFY_API_VERSION}/shop.json`, {
       headers: { 'X-Shopify-Access-Token': accessToken },
     });
-    const shopData = await shopRes.json() as { shop?: { name: string } };
+    const shopData = await shopRes.json() as { shop?: { name: string; id: number } };
     if (shopData.shop?.name) shopName = shopData.shop.name;
+    // App Events API shop_id'si için gid'i numeric id'den kur (idempotent: reinstall'da aynı değer).
+    if (shopData.shop?.id) shopifyShopGid = `gid://shopify/Shop/${shopData.shop.id}`;
   } catch { /* domain kullan */ }
 
-  let dbShop: { id: number; name: string; shopDomain: string | null };
+  let dbShop: { id: number; name: string; shopDomain: string | null; userId: number };
   if (shopId) {
     dbShop = await prisma.shop.update({
       where: { id: shopId },
-      data: { accessToken, shopDomain, name: shopName },
+      data: { accessToken, shopDomain, name: shopName, ...(shopifyShopGid ? { shopifyShopGid } : {}) },
     });
   } else {
     dbShop = await prisma.shop.upsert({
       where: { shopDomain },
-      update: { accessToken, name: shopName },
-      create: { shopDomain, accessToken, name: shopName, userId },
+      update: { accessToken, name: shopName, ...(shopifyShopGid ? { shopifyShopGid } : {}) },
+      create: { shopDomain, accessToken, name: shopName, userId, ...(shopifyShopGid ? { shopifyShopGid } : {}) },
     });
   }
+
+  // Shopify OAuth ile kurulan app → bu hesabın billing kaynağı SHOPIFY (App Pricing).
+  // Manuel web-connect (register-webhook) yolu dokunulmaz; orada STRIPE kalır.
+  await prisma.user.update({ where: { id: dbShop.userId }, data: { billingSource: 'SHOPIFY' } });
 
   const baseUrl = process.env['BASE_URL'] ?? 'http://localhost:3001';
   await registerWebhooks(shopDomain, accessToken, baseUrl);

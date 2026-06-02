@@ -21,14 +21,11 @@ export function makeToken(userId: number): string {
   return jwt.sign({ userId }, process.env['JWT_SECRET'] as string);
 }
 
-// Test verisini temizle — FK sırasına dikkat (önce bağımlı tablolar).
+// Test verisini temizle — TRUNCATE ... CASCADE FK sırasından bağımsız, tüm child'ları temizler.
 export async function resetDb(): Promise<void> {
-  await prisma.webhookEvent.deleteMany();
-  await prisma.securityLog.deleteMany();
-  await prisma.subscription.deleteMany();
-  await prisma.creditTransaction.deleteMany();
-  await prisma.refreshToken.deleteMany();
-  await prisma.user.deleteMany();
+  await prisma.$executeRawUnsafe(
+    'TRUNCATE TABLE "User","Shop","AppUsageEvent","WebhookEvent","SecurityLog","Subscription","CreditTransaction","RefreshToken" RESTART IDENTITY CASCADE',
+  );
 }
 
 let userSeq = 0;
