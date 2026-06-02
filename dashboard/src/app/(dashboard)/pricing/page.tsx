@@ -17,6 +17,7 @@ type PlanType = "FREE" | "STARTER" | "PRO" | "BUSINESS";
 interface PlanConfig {
   price: number;
   yearlyPrice: number;
+  currency?: string;
   shops: number;
   smsCreditsMonthly: number;
   features: string[];
@@ -47,10 +48,10 @@ const ALL_FEATURES = [
 
 const PLAN_ORDER: PlanType[] = ["FREE", "STARTER", "PRO", "BUSINESS"];
 
-function formatCurrency(value: number) {
-  return new Intl.NumberFormat("tr-TR", {
+function formatCurrency(value: number, currency = "GBP") {
+  return new Intl.NumberFormat("en-GB", {
     style: "currency",
-    currency: "TRY",
+    currency,
     maximumFractionDigits: 0,
   }).format(value);
 }
@@ -63,6 +64,7 @@ export default function PricingPage() {
   const [plans, setPlans] = useState<Record<PlanType, PlanConfig> | null>(null);
   const [currentPlan, setCurrentPlan] = useState<PlanType>("FREE");
   const [upgrading, setUpgrading] = useState<PlanType | null>(null);
+  const [portalLoading, setPortalLoading] = useState(false);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -85,23 +87,53 @@ export default function PricingPage() {
       .finally(() => setLoading(false));
   }, [router]);
 
+  function getToken() {
+    return document.cookie.split("; ").find((r) => r.startsWith("token="))?.split("=")[1];
+  }
+
+  // Stripe Billing Portal — kart/iptal yönetimi. FREE'ye "düşürme" de buradan
+  // (abonelik iptali) yapılır.
+  async function openPortal() {
+    setPortalLoading(true);
+    try {
+      const res = await fetch(`${API}/billing/portal`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${getToken()}` },
+      });
+      const data = await res.json();
+      if (res.ok && data.url) {
+        window.location.href = data.url;
+        return;
+      }
+      showToast(data.error ?? t("billing_portal_error"), "error");
+    } catch {
+      showToast(t("pricing_connection_error"), "error");
+    } finally {
+      setPortalLoading(false);
+    }
+  }
+
   async function handleUpgrade(plan: PlanType) {
     if (plan === currentPlan) return;
+    // FREE'ye geçiş = abonelik iptali → Billing Portal'a yönlendir.
+    if (plan === "FREE") {
+      void openPortal();
+      return;
+    }
     setUpgrading(plan);
-    const token = document.cookie.split("; ").find((r) => r.startsWith("token="))?.split("=")[1];
     try {
-      const res = await fetch(`${API}/plans/upgrade`, {
+      const res = await fetch(`${API}/billing/checkout`, {
         method: "POST",
-        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        headers: { Authorization: `Bearer ${getToken()}`, "Content-Type": "application/json" },
         body: JSON.stringify({ plan, billingCycle: billing }),
       });
       const data = await res.json();
-      if (res.ok) {
-        setCurrentPlan(plan);
-        showToast(data.message ?? t("pricing_update_success_toast"), "success");
-      } else {
-        showToast(data.error ?? t("pricing_update_error_toast"), "error");
+      if (res.ok && data.url) {
+        // Stripe Hosted Checkout'a yönlendir.
+        window.location.href = data.url;
+        return;
       }
+      showToast(data.error ?? t("pricing_update_error_toast"), "error");
     } catch {
       showToast(t("pricing_connection_error"), "error");
     } finally {
@@ -148,6 +180,20 @@ export default function PricingPage() {
             );
           })}
         </div>
+
+        {currentPlan !== "FREE" && (
+          <div className="mt-4">
+            <Button
+              variant="secondary"
+              size="sm"
+              loading={portalLoading}
+              disabled={portalLoading}
+              onClick={() => void openPortal()}
+            >
+              {portalLoading ? t("billing_manage_loading") : t("billing_manage_subscription")}
+            </Button>
+          </div>
+        )}
       </header>
 
       {loading || !plans ? (
@@ -202,7 +248,7 @@ export default function PricingPage() {
                         lineHeight: 1.05,
                       }}
                     >
-                      {price === 0 ? t("pricing_free_label") : formatCurrency(price)}
+                      {price === 0 ? t("pricing_free_label") : formatCurrency(price, config.currency)}
                     </span>
                     {price > 0 && (
                       <span className="text-[13px] text-[var(--color-fg-muted)]">
@@ -212,7 +258,7 @@ export default function PricingPage() {
                   </div>
                   {billing === "yearly" && price > 0 && (
                     <p className="mt-1 text-[12px] text-[var(--color-fg-faint)]">
-                      {t("pricing_normally_label").replace("{price}", formatCurrency(config.price))}
+                      {t("pricing_normally_label").replace("{price}", formatCurrency(config.price, config.currency))}
                     </p>
                   )}
                 </div>
@@ -267,7 +313,7 @@ export default function PricingPage() {
                   onClick={() => handleUpgrade(planKey)}
                 >
                   {upgrading === planKey
-                    ? t("pricing_btn_upgrading")
+                    ? t("pricing_btn_redirecting")
                     : isCurrent
                       ? t("pricing_btn_current")
                       : planKey === "FREE"

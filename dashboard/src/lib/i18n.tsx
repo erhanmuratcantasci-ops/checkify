@@ -449,6 +449,10 @@ const translations = {
     pricing_update_success_toast: 'Plan güncellendi',
     pricing_update_error_toast: 'Plan güncellenemedi',
     pricing_connection_error: 'Bağlantı hatası',
+    pricing_btn_redirecting: 'Yönlendiriliyor…',
+    billing_manage_subscription: 'Aboneliği yönet',
+    billing_manage_loading: 'Açılıyor…',
+    billing_portal_error: 'Abonelik yönetimi açılamadı',
 
     // smslogs
     smslogs_title: 'SMS geçmişi',
@@ -1502,6 +1506,10 @@ const translations = {
     pricing_update_success_toast: 'Plan updated',
     pricing_update_error_toast: 'Could not update plan',
     pricing_connection_error: 'Connection error',
+    pricing_btn_redirecting: 'Redirecting…',
+    billing_manage_subscription: 'Manage subscription',
+    billing_manage_loading: 'Opening…',
+    billing_portal_error: 'Could not open subscription management',
 
     // smslogs
     smslogs_title: 'SMS history',
