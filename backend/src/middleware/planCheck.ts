@@ -1,16 +1,15 @@
 import { Response, NextFunction } from 'express';
 import prisma from '../lib/prisma';
 import { AuthRequest } from './auth';
-import { hasFeature, isShopLimitReached, PlanType } from '../lib/plans';
+import { hasFeature, isShopLimitReached } from '../lib/plans';
+import { getEffectivePlan } from '../lib/shopifyBilling';
 
+// Efektif plan tek kaynaktan: STRIPE → User.plan; SHOPIFY → Partner API cache (Faz D).
 export function requireFeature(feature: string) {
   return async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
-    const user = await prisma.user.findUnique({
-      where: { id: req.userId },
-      select: { plan: true },
-    });
+    const plan = await getEffectivePlan(req.userId);
 
-    if (!user || !hasFeature(user.plan as PlanType, feature)) {
+    if (!hasFeature(plan, feature)) {
       res.status(403).json({
         error: 'Bu özellik planınızda mevcut değil',
         upgrade: true,
@@ -26,7 +25,7 @@ export function requireFeature(feature: string) {
 export async function requireShopSlot(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
   const user = await prisma.user.findUnique({
     where: { id: req.userId },
-    select: { plan: true, _count: { select: { shops: true } } },
+    select: { _count: { select: { shops: true } } },
   });
 
   if (!user) {
@@ -34,7 +33,8 @@ export async function requireShopSlot(req: AuthRequest, res: Response, next: Nex
     return;
   }
 
-  if (isShopLimitReached(user.plan as PlanType, user._count.shops)) {
+  const plan = await getEffectivePlan(req.userId);
+  if (isShopLimitReached(plan, user._count.shops)) {
     res.status(403).json({
       error: 'Mağaza limitine ulaştınız',
       upgrade: true,

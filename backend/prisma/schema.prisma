@@ -28,6 +28,10 @@ model User {
   billingCycle         String    @default("monthly")
   stripeCustomerId     String?   @unique
   stripeSubscriptionId String?
+  billingSource        BillingSource @default(STRIPE)
+  shopifyPlanHandle         String?
+  shopifySubscriptionStatus String?
+  shopifyPlanCheckedAt      DateTime?
   twoFactorSecret     String?
   twoFactorEnabled    Boolean   @default(false)
   referralCode        String?   @unique
@@ -61,6 +65,11 @@ enum PlanType {
   BUSINESS
 }
 
+enum BillingSource {
+  STRIPE
+  SHOPIFY
+}
+
 enum CreditType {
   PURCHASE
   USAGE
@@ -73,6 +82,7 @@ model Shop {
   name                    String
   phone                   String?
   shopDomain              String?  @unique
+  shopifyShopGid          String?  // gid://shopify/Shop/... — App Events API shop_id
   accessToken             String?
   webhookSecret           String?
   smsTemplate             String?
@@ -97,6 +107,20 @@ model Shop {
   formConfigs        FormConfig[]
   upsellOffers       UpsellOffer[]
   abandonedCarts     AbandonedCart[]
+}
+
+// Shopify App Events (usage billing) — kalıcı idempotency + retry/audit.
+// idempotencyKey ör. "sms:<smsLogId>" / "wa:<smsLogId>" (≤64 char, kalıcı idempotent).
+model AppUsageEvent {
+  id             Int       @id @default(autoincrement())
+  idempotencyKey String    @unique
+  shopId         Int
+  eventHandle    String
+  value          Int
+  status         String    @default("PENDING")
+  attempts       Int       @default(0)
+  createdAt      DateTime  @default(now())
+  sentAt         DateTime?
 }
 
 model BlockedPhone {

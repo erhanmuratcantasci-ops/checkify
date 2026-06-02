@@ -6,6 +6,7 @@ import { normalizePhone } from '../lib/phoneUtils';
 import { checkOrderForBlocks } from '../lib/blockingService';
 import { matchAbandonedCart } from '../workers/cartRecoveryWorker';
 import { firePixelEvents } from '../lib/pixelInjection';
+import { refreshShopifySubscription } from '../lib/shopifyBilling';
 
 const router = Router();
 
@@ -318,6 +319,31 @@ router.post('/app/uninstalled', async (req: Request, res: Response): Promise<voi
     console.log(`[webhook] App kaldırıldı: ${shopDomain} — accessToken silindi`);
   } catch (err) {
     console.error('[webhook] app/uninstalled hatası:', err);
+  }
+});
+
+// POST /webhook/app_subscriptions/update — Shopify App Pricing abonelik durumu değişti.
+// TTL polling yerine anında cache invalidate: owner user'ın aboneliğini Partner API'den tazele.
+router.post('/app_subscriptions/update', async (req: Request, res: Response): Promise<void> => {
+  const hmacHeader = req.headers['x-shopify-hmac-sha256'] as string | undefined;
+  const shopDomain = req.headers['x-shopify-shop-domain'] as string | undefined;
+  const rawBody = req.body as Buffer;
+
+  if (!hmacHeader || !shopDomain || !Buffer.isBuffer(rawBody)) { res.status(401).json({ error: 'Geçersiz istek' }); return; }
+
+  const secret = process.env['SHOPIFY_WEBHOOK_SECRET'] || '';
+  if (!secret || !verifyHmac(rawBody, hmacHeader, secret)) { res.status(401).json({ error: 'Geçersiz imza' }); return; }
+
+  res.status(200).send('OK');
+
+  try {
+    const shop = await prisma.shop.findFirst({ where: { shopDomain }, select: { userId: true } });
+    if (shop) {
+      await refreshShopifySubscription(shop.userId);
+      console.log(`[webhook] app_subscriptions/update: ${shopDomain} — abonelik cache güncellendi`);
+    }
+  } catch (err) {
+    console.error('[webhook] app_subscriptions/update hatası:', err);
   }
 });
 

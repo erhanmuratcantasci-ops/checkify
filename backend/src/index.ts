@@ -22,12 +22,15 @@ import abandonedCartsRouter from './routes/abandonedCarts';
 import integrationsRouter from './routes/integrations';
 import upsellsRouter from './routes/upsells';
 import billingRouter from './routes/billing';
+import shopifySessionRouter from './routes/shopifySession';
+import { shopifySessionToken } from './middleware/shopifySessionToken';
 import { loginRateLimiter, webhookRateLimiter, generalRateLimiter, otpRateLimiter, refreshRateLimiter } from './middleware/rateLimiter';
 import { realIp } from './middleware/cloudflare';
 import './workers/smsWorker';
 import { startFraudWorker } from './workers/fraudWorker';
 import './workers/cartRecoveryWorker';
 import { startSheetsExportWorker } from './workers/sheetsExportWorker';
+import { startAppEventsWorker } from './workers/appEventsWorker';
 import { startAdminPasswordRotation } from './jobs/adminPasswordRotation';
 import { startCartRecoveryScheduler } from './lib/cartRecoveryScheduler';
 
@@ -87,6 +90,8 @@ app.use('/abandoned-carts', abandonedCartsRouter);
 app.use('/integrations', integrationsRouter);
 app.use('/upsells', upsellsRouter);
 app.use('/billing', billingRouter);
+// Embedded app — App Bridge session token doğrulamalı (raw webhook'lardan ayrı path).
+app.use('/shopify-session', shopifySessionToken, shopifySessionRouter);
 
 app.use('/status', statusRouter);
 
@@ -118,6 +123,8 @@ app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
 startFraudWorker();
 // Sprint 9 INTEGRATE — Google Sheets export worker
 startSheetsExportWorker();
+// Faz C — Shopify App Events (usage billing) worker
+startAppEventsWorker();
 
 app.listen(PORT, () => {
   console.log(`Server running on http://localhost:${PORT}`);
