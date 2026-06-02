@@ -12,6 +12,7 @@ async function registerWebhooks(shopDomain: string, accessToken: string, baseUrl
     { topic: 'orders/create',    address: `${baseUrl}/webhook/orders/create` },
     { topic: 'orders/cancelled', address: `${baseUrl}/webhook/orders/cancelled` },
     { topic: 'app/uninstalled',  address: `${baseUrl}/webhook/app/uninstalled` },
+    { topic: 'app_subscriptions/update', address: `${baseUrl}/webhook/app_subscriptions/update` },
   ];
   for (const wh of topics) {
     try {
@@ -113,9 +114,20 @@ router.get('/callback', async (req: AuthRequest, res: Response): Promise<void> =
     });
   }
 
-  // Shopify OAuth ile kurulan app → bu hesabın billing kaynağı SHOPIFY (App Pricing).
-  // Manuel web-connect (register-webhook) yolu dokunulmaz; orada STRIPE kalır.
-  await prisma.user.update({ where: { id: dbShop.userId }, data: { billingSource: 'SHOPIFY' } });
+  // Shopify OAuth ile kurulan app → billing kaynağı SHOPIFY (App Pricing).
+  // EDGE GUARD: aktif Stripe aboneliği olan bir user OAuth install başlatırsa,
+  // billing'i SHOPIFY'a ÇEVİRME — ödeme yapan müşterinin billing'i terk edilmesin.
+  const owner = await prisma.user.findUnique({
+    where: { id: dbShop.userId },
+    select: { stripeSubscriptionId: true },
+  });
+  if (owner?.stripeSubscriptionId) {
+    console.warn(
+      `[shopify oauth] Aktif Stripe aboneli user #${dbShop.userId} OAuth install başlattı — billing STRIPE korundu.`,
+    );
+  } else {
+    await prisma.user.update({ where: { id: dbShop.userId }, data: { billingSource: 'SHOPIFY' } });
+  }
 
   const baseUrl = process.env['BASE_URL'] ?? 'http://localhost:3001';
   await registerWebhooks(shopDomain, accessToken, baseUrl);

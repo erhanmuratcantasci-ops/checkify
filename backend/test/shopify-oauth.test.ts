@@ -90,6 +90,25 @@ describe('GET /shopify/callback — Faz A (billingSource + shopifyShopGid)', () 
     expect(updatedUser?.billingSource).toBe('STRIPE'); // dokunulmadı
   });
 
+  it('EDGE GUARD: aktif Stripe aboneli user OAuth → billingSource STRIPE KALIR', async () => {
+    const user = await createUser({ plan: 'PRO', stripeSubscriptionId: 'sub_live_123' });
+    vi.stubGlobal('fetch', mockShopifyFetch(424242));
+
+    const q = signedCallbackQuery({
+      code: 'oauth_code',
+      shop: 'stripe-cust.myshopify.com',
+      state: stateFor(user.id),
+    });
+    const res = await request(app).get(`/shopify/callback?${q}`);
+    expect(res.status).toBe(302);
+
+    const updatedUser = await prisma.user.findUnique({ where: { id: user.id } });
+    expect(updatedUser?.billingSource).toBe('STRIPE'); // korundu — billing terk edilmedi
+    // Shop yine de bağlanır (gid yazılır), sadece billing kaynağı değişmez
+    const shop = await prisma.shop.findFirst({ where: { shopDomain: 'stripe-cust.myshopify.com' } });
+    expect(shop?.shopifyShopGid).toBe('gid://shopify/Shop/424242');
+  });
+
   it('reinstall idempotent: shopifyShopGid aynı değerle güvenli yazılır', async () => {
     const user = await createUser({ plan: 'PRO' });
     vi.stubGlobal('fetch', mockShopifyFetch(555));
