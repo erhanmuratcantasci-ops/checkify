@@ -21,6 +21,7 @@ import fraudRouter from './routes/fraud';
 import abandonedCartsRouter from './routes/abandonedCarts';
 import integrationsRouter from './routes/integrations';
 import upsellsRouter from './routes/upsells';
+import billingRouter from './routes/billing';
 import { loginRateLimiter, webhookRateLimiter, generalRateLimiter, otpRateLimiter, refreshRateLimiter } from './middleware/rateLimiter';
 import { realIp } from './middleware/cloudflare';
 import './workers/smsWorker';
@@ -53,6 +54,8 @@ app.use(cors({
 
 // Webhook: raw Buffer olarak al, HMAC doğrulaması için gerekli
 app.use('/webhook', express.raw({ type: 'application/json' }));
+// Stripe webhook de raw body ister (constructEvent imza doğrulaması). json'dan önce.
+app.use('/billing/webhook', express.raw({ type: 'application/json' }));
 
 app.use(express.json());
 
@@ -83,6 +86,7 @@ app.use('/fraud', fraudRouter);
 app.use('/abandoned-carts', abandonedCartsRouter);
 app.use('/integrations', integrationsRouter);
 app.use('/upsells', upsellsRouter);
+app.use('/billing', billingRouter);
 
 app.use('/status', statusRouter);
 

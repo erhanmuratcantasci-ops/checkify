@@ -27,39 +27,17 @@ router.get('/current', authenticate, async (req: AuthRequest, res: Response): Pr
   });
 });
 
-// POST /plans/upgrade { plan, billingCycle }
-router.post('/upgrade', authenticate, async (req: AuthRequest, res: Response): Promise<void> => {
-  const { plan, billingCycle = 'monthly' } = req.body as { plan?: string; billingCycle?: string };
-
-  if (!plan || !['FREE', 'STARTER', 'PRO', 'BUSINESS'].includes(plan)) {
-    res.status(400).json({ error: 'Geçerli plan: FREE, STARTER, PRO, BUSINESS' });
-    return;
-  }
-  if (!['monthly', 'yearly'].includes(billingCycle)) {
-    res.status(400).json({ error: 'billingCycle: monthly veya yearly' });
-    return;
-  }
-
-  const days = billingCycle === 'yearly' ? 365 : 30;
-  const expiresAt = plan === 'FREE' ? null : new Date(Date.now() + days * 24 * 60 * 60 * 1000);
-
-  const [user] = await prisma.$transaction([
-    prisma.user.update({
-      where: { id: req.userId },
-      data: { plan: plan as PlanType, billingCycle, planExpiresAt: expiresAt },
-      select: { id: true, email: true, plan: true, billingCycle: true, planExpiresAt: true },
-    }),
-    prisma.subscription.create({
-      data: {
-        userId: req.userId!,
-        plan: plan as PlanType,
-        billingCycle,
-        expiresAt,
-      },
-    }),
-  ]);
-
-  res.json({ user, config: PLANS[plan as PlanType], message: `${plan} planına geçildi` });
+// POST /plans/upgrade — DEPRECATED (410 Gone).
+// Eskiden planı bedava + anında değiştiriyordu. Artık plan değişimi Stripe üzerinden
+// yapılır (Stripe customer + checkout session yan etkileri var). Eski endpoint'i
+// sessizce /billing/checkout'a proxy'lemek iki ayrı kod yolu bırakırdı; bunun yerine
+// net 410 dönüp client'ı yeni endpoint'e yönlendiriyoruz. Frontend zaten
+// POST /billing/checkout çağırıyor.
+router.post('/upgrade', authenticate, async (_req: AuthRequest, res: Response): Promise<void> => {
+  res.status(410).json({
+    error: 'Bu uç nokta kaldırıldı. Plan yükseltme artık Stripe Checkout üzerinden yapılır.',
+    endpoint: 'POST /billing/checkout',
+  });
 });
 
 export default router;
